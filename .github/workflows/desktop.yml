@@ -312,6 +312,27 @@ jobs:
           python desktop/e2e/image_preview_cycle.py --bridge "$MOUNT_POINT/PHANTOM.app/Contents/MacOS/phantom-bridge" 2>&1 | tee -a verification-report.txt
           python desktop/e2e/metadata_cycle.py --bridge "$MOUNT_POINT/PHANTOM.app/Contents/MacOS/phantom-bridge" --out metadata-macos-dmg.json 2>&1 | tee -a verification-report.txt
           hdiutil detach "$MOUNT_POINT"
+      - name: Launch and quit the app copied from the DMG five times
+        run: |
+          set -euo pipefail
+          STAGING="$(mktemp -d)"
+          cleanup() {
+            if [[ -n "${MOUNTED:-}" ]]; then
+              hdiutil detach "$STAGING/mnt" || return
+            fi
+            rm -rf -- "$STAGING"
+          }
+          trap cleanup EXIT
+          mkdir -p "$STAGING/mnt" "$STAGING/Applications"
+          hdiutil attach PHANTOM-aarch64.dmg -mountpoint "$STAGING/mnt" -nobrowse -readonly
+          MOUNTED=1
+          APP="$STAGING/Applications/PHANTOM.app"
+          ditto "$STAGING/mnt/PHANTOM.app" "$APP"
+          hdiutil detach "$STAGING/mnt"
+          unset MOUNTED
+          codesign --verify --deep --strict "$APP"
+          xcrun swiftc -swift-version 5 desktop/e2e/macos_app_lifecycle.swift -o "$STAGING/app-lifecycle"
+          "$STAGING/app-lifecycle" "$APP" macos-lifecycle-logs | tee macos-lifecycle.jsonl
       - name: Screenshot the app (best effort)
         continue-on-error: true
         run: |
@@ -329,6 +350,8 @@ jobs:
           cp metadata-macos-bridge.json metadata-macos-dmg.json artifacts/ 2>/dev/null || true
           cp verification-report.txt artifacts/ 2>/dev/null || true
           cp phantom-macos.png artifacts/ 2>/dev/null || true
+          if [[ -f macos-lifecycle.jsonl ]]; then cp macos-lifecycle.jsonl artifacts/; fi
+          if [[ -d macos-lifecycle-logs ]]; then cp -R macos-lifecycle-logs artifacts/; fi
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
